@@ -1,0 +1,65 @@
+name: Build ZeroClaw (x86_64-gnu)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'ZeroClaw tag (keep "latest" to auto-fetch latest release)'
+        required: true
+        default: 'latest'
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve target release tag
+        id: resolve_tag
+        run: |
+          if [ "${{ inputs.ref }}" = "latest" ] || [ -z "${{ inputs.ref }}" ]; then
+            TAG=$(curl -fsSL https://api.github.com/repos/zeroclaw-labs/zeroclaw/releases/latest | jq -r '.tag_name')
+          else
+            TAG="${{ inputs.ref }}"
+          fi
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            echo "::error::Failed to resolve ZeroClaw release tag"
+            exit 1
+          fi
+          echo "Resolved tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout ZeroClaw source code
+        uses: actions/checkout@v4
+        with:
+          repository: 'zeroclaw-labs/zeroclaw'
+          ref: ${{ steps.resolve_tag.outputs.tag }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build Web Frontend
+        run: |
+          if [ -f web/package.json ]; then
+            cd web
+            npm ci
+            npm run build
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build ZeroClaw (WeChat + QQ + Lark)
+        run: cargo build --release --features "default,channel-wechat,channel-qq,channel-lark"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zeroclaw-x86_64-gnu-${{ steps.resolve_tag.outputs.tag }}
+          path: target/release/zeroclaw
